@@ -11,62 +11,14 @@ build/
 .ruff_cache/
 .mypy_cache/
 .ipynb_checkpoints/
-# Данные и артефакты экспериментов (крупные файлы — не в git)
-data/raw/
-data/processed/
+# IDE
+.idea/
+.vscode/
+.DS_Store
+# Local experiment data
 *.db
 *.sqlite
 runs/
 logs/
-*.mp4
-*.zip
-# IDE
-.idea/
-.vscode/
-.DS_Store
-
-# Unity (проект лежит в подпапке UnityProject/)
-/unity/UnityProject/[Ll]ibrary/
-/unity/UnityProject/[Tt]emp/
-/unity/UnityProject/[Oo]bj/
-/unity/UnityProject/[Bb]uild/
-/unity/UnityProject/[Bb]uilds/
-/unity/UnityProject/[Ll]ogs/
-/unity/UnityProject/[Uu]ser[Ss]ettings/
-/unity/UnityProject/[Mm]emoryCaptures/
-/unity/UnityProject/[Rr]ecordings/
-/unity/UnityProject/Assets/AssetStoreTools*
-/unity/UnityProject/Assets/Plugins/Editor/JetBrains*
-/unity/UnityProject/.vs/
-/unity/UnityProject/.gradle/
-/unity/UnityProject/ExportedObj/
-/unity/UnityProject/.consulo/
-*.csproj
-*.unityproj
-*.sln
-*.suo
-*.tmp
-*.user
-*.userprefs
-*.pidb
-*.booproj
-*.svd
-*.pdb
-*.mdb
-*.opendb
-*.VC.db
-*.pidb.meta
-*.pdb.meta
-*.mdb.meta
-sysinfo.txt
-*.apk
-*.aab
-*.unitypackage
-*.app
-/unity/UnityProject/crashlytics-build.properties
-# IDE
-.idea/
-.vscode/
-.DS_Store
-# Видео демо — выкладывать ссылкой, не файлом
+# Video recordings are linked in documentation, not committed
 *.mp4
