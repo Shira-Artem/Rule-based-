@@ -1,21 +1,28 @@
-"""Простой forward-chaining движок продукций над множеством фактов-кортежей."""
+"""Small production-rule engine with priority conflict resolution."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, TypeAlias
 
-Fact = tuple
+Fact: TypeAlias = tuple[object, ...]
+Condition = Callable[[set[Fact]], bool]
+Action = Callable[[set[Fact]], None]
 
 
-@dataclass
+@dataclass(frozen=True)
 class Rule:
     name: str
-    condition: Callable[[set[Fact]], bool]
-    action: Callable[[set[Fact]], None]  # добавляет/удаляет факты
-    priority: int = 0
+    condition: Condition
+    action: Action
+    priority: int
+    explanation: str
 
 
 @dataclass
 class Engine:
+    """Forward chaining: fire the highest-priority applicable rule, then re-match."""
+
     rules: list[Rule] = field(default_factory=list)
     facts: set[Fact] = field(default_factory=set)
     log: list[str] = field(default_factory=list)
@@ -23,21 +30,36 @@ class Engine:
     def add(self, rule: Rule) -> None:
         self.rules.append(rule)
 
-    def assert_fact(self, *fact) -> None:
+    def assert_fact(self, *fact: object) -> None:
         self.facts.add(tuple(fact))
 
-    def retract(self, *fact) -> None:
+    def retract(self, *fact: object) -> None:
         self.facts.discard(tuple(fact))
 
-    def run(self, max_cycles: int = 50) -> list[str]:
+    def run(self, max_firings: int = 100) -> list[str]:
         fired: list[str] = []
-        for _ in range(max_cycles):
-            before = set(self.facts)
-            for r in sorted(self.rules, key=lambda r: -r.priority):
-                if r.condition(self.facts):
-                    r.action(self.facts)
-                    fired.append(r.name)
-                    self.log.append(f"{r.name}: {sorted(self.facts)}")
-            if self.facts == before:
+        blocked: set[tuple[str, frozenset[Fact]]] = set()
+        for _ in range(max_firings):
+            match = next(
+                (
+                    rule
+                    for rule in sorted(self.rules, key=lambda item: -item.priority)
+                    if rule.condition(self.facts) and (rule.name, frozenset(self.facts)) not in blocked
+                ),
+                None,
+            )
+            if match is None:
                 break
+            before = set(self.facts)
+            match.action(self.facts)
+            if before == self.facts:
+                blocked.add((match.name, frozenset(before)))
+                continue
+            fired.append(match.name)
+            added = sorted(self.facts - before, key=repr)
+            removed = sorted(before - self.facts, key=repr)
+            delta = ", ".join([f"+{item}" for item in added] + [f"-{item}" for item in removed])
+            self.log.append(f"{match.name} [P{match.priority}]: {match.explanation} → {delta}")
+        else:
+            self.log.append(f"STOP: достигнут лимит вывода ({max_firings})")
         return fired

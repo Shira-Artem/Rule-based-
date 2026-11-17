@@ -1,25 +1,24 @@
 [project]
-name = "lab03-rules"
-version = "0.1.0"
-description = "Учебный проект по дисциплине «Игровой ИИ»"
+name = "lab03-stealth-rules"
+version = "1.0.0"
+description = "Объяснимая логическая модель стелс-охранников"
 requires-python = ">=3.10"
-dependencies = [
-    "pyswip>=0.2.10"
-]
+dependencies = ["pygame>=2.5"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5", "pre-commit>=3"]
+dev = ["pytest>=8", "ruff>=0.5"]
 
 [tool.ruff]
-line-length = 120
+line-length = 160
 target-version = "py310"
-exclude = ["notebooks", ".venv"]
+exclude = [".venv"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 addopts = "-q"
 
 [build-system]
