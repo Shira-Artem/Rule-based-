@@ -1,0 +1,1 @@
+{"name":"Игрок скрывается в темноте","facts":[["state","g1","chase"],["last_seen","g1",440,300],["hidden","player"]],"expect":{"g1":"search","g2":"patrol"},"required_rules":["dark_cover_g1"]}

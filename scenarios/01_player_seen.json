@@ -1,1 +1,1 @@
-{"name": "player seen by g1", "facts": [["sees", "g1", "player"]], "expect": {"g1": "chase", "g2": "search"}}
+{"name":"Зрительный контакт и общая тревога","facts":[["sees","g1","player"],["last_seen","g1",430,290],["alarm_at",430,290]],"expect":{"g1":"chase","g2":"search"},"required_rules":["see_player_g1","raise_alarm_g1","alarm_join_g2"]}

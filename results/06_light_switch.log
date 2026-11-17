@@ -1,0 +1,10 @@
+СЦЕНАРИЙ: Выключение света замечает охранник
+Исходные факты:
+  ('light_switched_off',)
+  ('near_switch', 'g2')
+  ('switch_at', 740, 180)
+Цепочка вывода:
+  light_out_g2 [P65]: g2 проверяет выключенный свет → +('goal', 'g2', 740, 180), +('state', 'g2', 'investigate'), -('state', 'g2', 'patrol')
+Итог: g1=patrol, g2=investigate
+Ожидалось: g1=patrol, g2=investigate
+Результат проверки: OK

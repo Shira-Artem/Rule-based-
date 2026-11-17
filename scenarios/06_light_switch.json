@@ -1,0 +1,1 @@
+{"name":"Выключение света замечает охранник","facts":[["light_switched_off"],["near_switch","g2"],["switch_at",740,180]],"expect":{"g1":"patrol","g2":"investigate"},"required_rules":["light_out_g2"]}

@@ -1,0 +1,1 @@
+{"name":"Сброс общей тревоги","facts":[["alarm"]],"expect":{"g1":"patrol","g2":"patrol"},"required_rules":["alarm_reset"],"expect_absent":[["alarm"]]}

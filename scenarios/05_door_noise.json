@@ -1,0 +1,1 @@
+{"name":"Дверь создаёт шум","facts":[["door_opened"],["near_door","g1"],["door_at",400,300]],"expect":{"g1":"investigate","g2":"patrol"},"required_rules":["door_noise_g1","hear_noise_g1"]}

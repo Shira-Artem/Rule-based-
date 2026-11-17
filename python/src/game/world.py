@@ -1,0 +1,314 @@
+"""Deterministic game model: sensing, rule inference, and guard movement."""
+
+from __future__ import annotations
+
+import math
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+from rules.engine import Fact
+from rules.guard_rules import build
+
+WIDTH, HEIGHT = 900, 600
+WALLS = [
+    (0, 0, WIDTH, 22),
+    (0, HEIGHT - 22, WIDTH, 22),
+    (0, 0, 22, HEIGHT),
+    (WIDTH - 22, 0, 22, HEIGHT),
+    (260, 22, 20, 190),
+    (260, 330, 20, 248),
+    (560, 22, 20, 210),
+    (560, 360, 20, 218),
+    (280, 210, 280, 20),
+    (280, 370, 280, 20),
+    (390, 230, 20, 80),
+]
+ROUTES = {
+    "g1": [(105, 110), (205, 110), (205, 480), (105, 480)],
+    "g2": [(680, 110), (800, 110), (800, 480), (680, 480)],
+}
+
+
+def distance(a: tuple[float, float], b: tuple[float, float]) -> float:
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def segment_hits_rect(a: tuple[float, float], b: tuple[float, float], rect: tuple[int, int, int, int]) -> bool:
+    x, y, w, h = rect
+    # Sampled segment test is stable and sufficient for the small axis-aligned map.
+    steps = max(1, int(distance(a, b) / 4))
+    return any(x <= a[0] + (b[0] - a[0]) * i / steps <= x + w and y <= a[1] + (b[1] - a[1]) * i / steps <= y + h for i in range(1, steps))
+
+
+def line_of_sight(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    return not any(segment_hits_rect(a, b, wall) for wall in WALLS)
+
+
+def grid_path(start: tuple[float, float], end: tuple[float, float]) -> list[tuple[float, float]]:
+    """Find a short orthogonal path around walls on a 20 px navigation grid."""
+    step, origin, max_x, max_y = 20, 30, 42, 27
+
+    def cell(point: tuple[float, float]) -> tuple[int, int]:
+        return (min(max(round((point[0] - origin) / step), 0), max_x), min(max(round((point[1] - origin) / step), 0), max_y))
+
+    def center(node: tuple[int, int]) -> tuple[float, float]:
+        return origin + node[0] * step, origin + node[1] * step
+
+    def clear(node: tuple[int, int]) -> bool:
+        x, y = center(node)
+        return not any(left <= x <= left + width and top <= y <= top + height for left, top, width, height in WALLS)
+
+    source, target = cell(start), cell(end)
+    if not clear(source):
+        source = next(
+            (
+                node
+                for radius in range(1, 4)
+                for node in ((source[0] + radius, source[1]), (source[0] - radius, source[1]), (source[0], source[1] + radius), (source[0], source[1] - radius))
+                if 0 <= node[0] <= max_x and 0 <= node[1] <= max_y and clear(node)
+            ),
+            source,
+        )
+    if not clear(target):
+        target = next(
+            (
+                node
+                for radius in range(1, 4)
+                for node in ((target[0] + radius, target[1]), (target[0] - radius, target[1]), (target[0], target[1] + radius), (target[0], target[1] - radius))
+                if 0 <= node[0] <= max_x and 0 <= node[1] <= max_y and clear(node)
+            ),
+            target,
+        )
+    queue = deque([source])
+    previous = {source: None}
+    while queue and target not in previous:
+        current = queue.popleft()
+        for neighbor in ((current[0] + 1, current[1]), (current[0] - 1, current[1]), (current[0], current[1] + 1), (current[0], current[1] - 1)):
+            if 0 <= neighbor[0] <= max_x and 0 <= neighbor[1] <= max_y and neighbor not in previous and clear(neighbor):
+                previous[neighbor] = current
+                queue.append(neighbor)
+    if target not in previous:
+        return []
+    nodes = []
+    cursor = target
+    while cursor is not None:
+        nodes.append(center(cursor))
+        cursor = previous[cursor]
+    return list(reversed(nodes))[1:]
+
+
+@dataclass
+class Guard:
+    name: str
+    x: float
+    y: float
+    state: str = "patrol"
+    heading: float = 0.0
+    route_index: int = 0
+    goal: tuple[float, float] | None = None
+    state_since: float = 0.0
+    last_seen: tuple[int, int] | None = None
+    latest_rule: str = "Патрулирует"
+    path: list[tuple[float, float]] = field(default_factory=list)
+    path_goal: tuple[float, float] | None = None
+
+    @property
+    def pos(self) -> tuple[float, float]:
+        return self.x, self.y
+
+
+@dataclass
+class World:
+    player: tuple[float, float] = (450, 300)
+    guards: dict[str, Guard] = field(
+        default_factory=lambda: {
+            "g1": Guard("g1", 110, 110, heading=0.0),
+            "g2": Guard("g2", 790, 480, heading=math.pi),
+        }
+    )
+    lights_on: bool = True
+    door_opened: bool = False
+    door_is_open: bool = False
+    light_changed: bool = False
+    alarm: bool = False
+    noise: tuple[float, float] | None = None
+    noise_until: float = 0.0
+    elapsed: float = 0.0
+    scenario_name: str = "Свободная игра"
+    events: list[str] = field(default_factory=list)
+    fired_rules: list[str] = field(default_factory=list)
+    last_facts: set[Fact] = field(default_factory=set)
+    last_engine_log: list[str] = field(default_factory=list)
+    started_at: float = field(default_factory=time.monotonic)
+
+    def set_noise(self, position: tuple[float, float], duration: float = 2.0) -> None:
+        self.noise = position
+        self.noise_until = self.elapsed + duration
+        self.events.insert(0, f"Шум в точке ({int(position[0])}, {int(position[1])})")
+        self.events[:] = self.events[:8]
+
+    def toggle_light(self) -> None:
+        self.lights_on = not self.lights_on
+        self.light_changed = True
+        self.events.insert(0, "Освещение включено" if self.lights_on else "Освещение выключено")
+        self.events[:] = self.events[:8]
+
+    def open_door(self) -> None:
+        self.door_opened = True
+        self.door_is_open = True
+        self.events.insert(0, "Дверь открыта — слышен щелчок")
+        self.events[:] = self.events[:8]
+
+    def facts_for_guard(self, guard: Guard) -> set[Fact]:
+        facts: set[Fact] = {("state", guard.name, guard.state), ("at", guard.name, int(guard.x), int(guard.y))}
+        if guard.last_seen:
+            facts.add(("last_seen", guard.name, *guard.last_seen))
+        if guard.goal:
+            facts.add(("goal", guard.name, int(guard.goal[0]), int(guard.goal[1])))
+        return facts
+
+    def _visible(self, guard: Guard) -> bool:
+        dx, dy = self.player[0] - guard.x, self.player[1] - guard.y
+        dist = math.hypot(dx, dy)
+        if dist > (300 if self.lights_on else 100) or not line_of_sight(guard.pos, self.player):
+            return False
+        if not self.lights_on and dist > 65:
+            return False
+        if dist < 1:
+            return True
+        facing = (math.cos(guard.heading), math.sin(guard.heading))
+        return (facing[0] * dx + facing[1] * dy) / dist >= math.cos(math.radians(58))
+
+    def _sensed_facts(self, guard: Guard) -> set[Fact]:
+        facts: set[Fact] = set()
+        if self._visible(guard):
+            facts.add(("sees", guard.name, "player"))
+            guard.last_seen = (int(self.player[0]), int(self.player[1]))
+        if not self.lights_on:
+            facts.add(("hidden", "player"))
+        if self.noise and self.elapsed <= self.noise_until and distance(guard.pos, self.noise) <= 330 and line_of_sight(guard.pos, self.noise):
+            facts.add(("hears", guard.name, "noise"))
+        if guard.state == "search" and self.elapsed - guard.state_since >= 6:
+            facts.add(("search_timeout", guard.name))
+        if guard.goal and distance(guard.pos, guard.goal) <= 14:
+            facts.add(("at_goal", guard.name))
+        return facts
+
+    def _advance_patrol(self, guard: Guard) -> None:
+        route = ROUTES[guard.name]
+        if guard.goal is None:
+            guard.goal = route[guard.route_index]
+        if distance(guard.pos, guard.goal) < 10:
+            guard.route_index = (guard.route_index + 1) % len(route)
+            guard.goal = route[guard.route_index]
+
+    def _move_guard(self, guard: Guard, dt: float) -> None:
+        if guard.state == "patrol":
+            self._advance_patrol(guard)
+        elif guard.state == "chase":
+            guard.goal = self.player
+        elif guard.state == "search" and guard.goal is None and guard.last_seen:
+            guard.goal = guard.last_seen
+        if guard.goal is None:
+            return
+        if line_of_sight(guard.pos, guard.goal):
+            waypoint = guard.goal
+            guard.path.clear()
+            guard.path_goal = None
+        else:
+            if guard.path_goal != guard.goal or not guard.path:
+                guard.path = grid_path(guard.pos, guard.goal)
+                guard.path_goal = guard.goal
+            waypoint = guard.path[0] if guard.path else guard.goal
+            if guard.path and distance(guard.pos, waypoint) < 8:
+                guard.path.pop(0)
+                waypoint = guard.path[0] if guard.path else guard.goal
+        dx, dy = waypoint[0] - guard.x, waypoint[1] - guard.y
+        dist = math.hypot(dx, dy)
+        if dist < 2:
+            return
+        guard.heading = math.atan2(dy, dx)
+        speed = {"patrol": 66, "investigate": 95, "search": 88, "chase": 125}.get(guard.state, 66)
+        step = min(dist, speed * dt)
+        nx, ny = guard.x + dx / dist * step, guard.y + dy / dist * step
+        if not any(x <= nx <= x + w and y <= ny <= y + h for x, y, w, h in WALLS):
+            guard.x, guard.y = nx, ny
+
+    def update(self, dt: float, keys: set[str] | None = None) -> None:
+        dt = min(max(dt, 0), 0.05)
+        self.elapsed += dt
+        # Sense and infer at current positions, then apply movement commands.
+        engine = build(tuple(self.guards))
+        for guard in self.guards.values():
+            engine.facts.discard(("state", guard.name, "patrol"))
+            engine.assert_fact("state", guard.name, guard.state)
+            engine.facts.update(self._sensed_facts(guard))
+            if guard.goal:
+                engine.assert_fact("goal", guard.name, int(guard.goal[0]), int(guard.goal[1]))
+        if self.alarm:
+            engine.assert_fact("alarm")
+        if self.noise and self.elapsed <= self.noise_until:
+            engine.assert_fact("noise_at", int(self.noise[0]), int(self.noise[1]))
+        if self.door_opened:
+            engine.assert_fact("door_opened")
+            engine.assert_fact("door_at", 400, 300)
+            for guard in self.guards.values():
+                if distance(guard.pos, (440, 300)) <= 330:
+                    engine.assert_fact("near_door", guard.name)
+        if self.light_changed and not self.lights_on:
+            engine.assert_fact("light_switched_off")
+            engine.assert_fact("switch_at", 460, 180)
+            for guard in self.guards.values():
+                if distance(guard.pos, (460, 180)) <= 330:
+                    engine.assert_fact("near_switch", guard.name)
+        if any(("sees", guard.name, "player") in engine.facts for guard in self.guards.values()):
+            engine.assert_fact("alarm_at", int(self.player[0]), int(self.player[1]))
+        fired = engine.run()
+        old_alarm = self.alarm
+        for guard in self.guards.values():
+            state_fact = next(f for f in engine.facts if f[:2] == ("state", guard.name))
+            new_state = str(state_fact[2])
+            if new_state != guard.state:
+                guard.state = new_state
+                guard.state_since = self.elapsed
+                state_delta = f"+('state', '{guard.name}', '{new_state}')"
+                guard.latest_rule = next(
+                    (line.split(" [P", 1)[0] for line in reversed(engine.log) if state_delta in line),
+                    "Переход состояния",
+                )
+                self.events.insert(0, f"{guard.name}: {new_state.upper()} · {guard.latest_rule}")
+                self.events[:] = self.events[:8]
+            goal = next((f for f in engine.facts if f[:2] == ("goal", guard.name)), None)
+            if goal:
+                guard.goal = float(goal[2]), float(goal[3])
+            elif guard.state in ("patrol", "chase"):
+                guard.goal = None
+        self.alarm = ("alarm",) in engine.facts
+        if old_alarm != self.alarm:
+            self.events.insert(0, "ОБЩАЯ ТРЕВОГА поднята" if self.alarm else "Тревога сброшена")
+            self.events[:] = self.events[:8]
+        self.fired_rules = fired
+        self.door_opened = False
+        self.light_changed = False
+        for guard in self.guards.values():
+            self._move_guard(guard, dt)
+        self.last_facts = set(engine.facts)
+        if engine.log:
+            self.last_engine_log = engine.log[-4:]
+        if self.noise and self.elapsed > self.noise_until:
+            self.noise = None
+
+    def facts_known_by(self, guard: Guard) -> list[str]:
+        facts = [guard.state.upper()]
+        if self._visible(guard):
+            facts.append("sees player")
+        if not self.lights_on:
+            facts.append("dark")
+        if self.alarm:
+            facts.append("alarm")
+        if self.noise and distance(guard.pos, self.noise) < 330:
+            facts.append("hears noise")
+        if guard.last_seen:
+            facts.append(f"last={guard.last_seen[0]},{guard.last_seen[1]}")
+        return facts

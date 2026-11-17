@@ -1,0 +1,1 @@
+{"name":"Потеря цели, поиск и возврат","facts":[["state","g1","chase"],["alarm"],["last_seen","g1",410,310],["search_timeout","g1"]],"expect":{"g1":"patrol","g2":"search"},"required_rules":["lost_sight_g1","search_expired_g1","alarm_join_g2"]}
