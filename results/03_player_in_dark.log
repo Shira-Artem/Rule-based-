@@ -1,8 +1,11 @@
 СЦЕНАРИЙ: Игрок скрывается в темноте
 Исходные факты:
+  ('guard', 'g1')
+  ('guard', 'g2')
   ('hidden', 'player')
   ('last_seen', 'g1', 440, 300)
   ('state', 'g1', 'chase')
+  ('state', 'g2', 'patrol')
 Цепочка вывода:
   dark_cover_g1 [P98]: темнота скрывает игрока; g1 переходит к поиску → +('goal', 'g1', 440, 300), +('state', 'g1', 'search'), -('state', 'g1', 'chase')
 Итог: g1=search, g2=patrol

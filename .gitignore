@@ -22,3 +22,4 @@ runs/
 logs/
 # Video recordings are linked in documentation, not committed
 *.mp4
+results/last_session.log

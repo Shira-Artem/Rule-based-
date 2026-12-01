@@ -1,12 +1,16 @@
 СЦЕНАРИЙ: Зрительный контакт и общая тревога
 Исходные факты:
   ('alarm_at', 430, 290)
+  ('guard', 'g1')
+  ('guard', 'g2')
   ('last_seen', 'g1', 430, 290)
   ('sees', 'g1', 'player')
+  ('state', 'g1', 'patrol')
+  ('state', 'g2', 'patrol')
 Цепочка вывода:
   see_player_g1 [P100]: g1 видит игрока: немедленно начать преследование → +('state', 'g1', 'chase'), -('state', 'g1', 'patrol')
-  raise_alarm_g1 [P95]: g1 поднимает общую тревогу для напарника → +('alarm',)
-  alarm_join_g2 [P75]: g2 получает общую тревогу и проверяет место обнаружения → +('goal', 'g2', 430, 290), +('state', 'g2', 'search'), -('state', 'g2', 'patrol')
+  raise_alarm_g1 [P95]: g1 поднимает общую тревогу для напарника → +('alarm',), +('alarm_handled', 'g1')
+  alarm_join_g2 [P75]: g2 получает общую тревогу и проверяет место обнаружения → +('alarm_handled', 'g2'), +('goal', 'g2', 430, 290), +('state', 'g2', 'search'), -('state', 'g2', 'patrol')
 Итог: g1=chase, g2=search
 Ожидалось: g1=chase, g2=search
 Результат проверки: OK

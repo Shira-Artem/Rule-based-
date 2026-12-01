@@ -1,7 +1,11 @@
 СЦЕНАРИЙ: Шум привлекает охранника
 Исходные факты:
+  ('guard', 'g1')
+  ('guard', 'g2')
   ('hears', 'g2', 'noise')
   ('noise_at', 740, 320)
+  ('state', 'g1', 'patrol')
+  ('state', 'g2', 'patrol')
 Цепочка вывода:
   hear_noise_g2 [P70]: g2 слышит шум и направляется к источнику → +('goal', 'g2', 740, 320), +('state', 'g2', 'investigate'), -('state', 'g2', 'patrol')
 Итог: g1=patrol, g2=investigate

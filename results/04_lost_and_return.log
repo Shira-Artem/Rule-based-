@@ -1,12 +1,15 @@
 СЦЕНАРИЙ: Потеря цели, поиск и возврат
 Исходные факты:
   ('alarm',)
+  ('guard', 'g1')
+  ('guard', 'g2')
   ('last_seen', 'g1', 410, 310)
   ('search_timeout', 'g1')
   ('state', 'g1', 'chase')
+  ('state', 'g2', 'patrol')
 Цепочка вывода:
   lost_sight_g1 [P85]: g1 потерял цель и проверяет последнюю известную позицию → +('goal', 'g1', 410, 310), +('state', 'g1', 'search'), -('state', 'g1', 'chase')
-  alarm_join_g2 [P75]: g2 получает общую тревогу и проверяет место обнаружения → +('state', 'g2', 'search'), -('state', 'g2', 'patrol')
+  alarm_join_g2 [P75]: g2 получает общую тревогу и проверяет место обнаружения → +('alarm_handled', 'g2'), +('state', 'g2', 'search'), -('state', 'g2', 'patrol')
   search_expired_g1 [P30]: время поиска g1 истекло: возврат к патрулю → +('state', 'g1', 'patrol'), -('goal', 'g1', 410, 310), -('state', 'g1', 'search')
 Итог: g1=patrol, g2=search
 Ожидалось: g1=patrol, g2=search

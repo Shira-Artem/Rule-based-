@@ -2,7 +2,11 @@
 Исходные факты:
   ('door_at', 400, 300)
   ('door_opened',)
+  ('guard', 'g1')
+  ('guard', 'g2')
   ('near_door', 'g1')
+  ('state', 'g1', 'patrol')
+  ('state', 'g2', 'patrol')
 Цепочка вывода:
   door_noise_g1 [P60]: открытая дверь создаёт шум, слышимый g1 → +('goal', 'g1', 400, 300), +('hears', 'g1', 'noise'), +('noise_at', 400, 300)
   hear_noise_g1 [P70]: g1 слышит шум и направляется к источнику → +('state', 'g1', 'investigate'), -('state', 'g1', 'patrol')
