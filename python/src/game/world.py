@@ -35,10 +35,22 @@ def distance(a: tuple[float, float], b: tuple[float, float]) -> float:
 
 
 def segment_hits_rect(a: tuple[float, float], b: tuple[float, float], rect: tuple[int, int, int, int]) -> bool:
-    x, y, w, h = rect
-    # Sampled segment test is stable and sufficient for the small axis-aligned map.
-    steps = max(1, int(distance(a, b) / 4))
-    return any(x <= a[0] + (b[0] - a[0]) * i / steps <= x + w and y <= a[1] + (b[1] - a[1]) * i / steps <= y + h for i in range(1, steps))
+    # Exact slab intersection, including segment endpoints and grazing walls.
+    left, top, width, height = rect
+    lower, upper = 0.0, 1.0
+    for origin, delta, minimum, maximum in (
+        (a[0], b[0] - a[0], left, left + width),
+        (a[1], b[1] - a[1], top, top + height),
+    ):
+        if abs(delta) < 1e-9:
+            if not minimum <= origin <= maximum:
+                return False
+        else:
+            entry, exit_ = sorted(((minimum - origin) / delta, (maximum - origin) / delta))
+            lower, upper = max(lower, entry), min(upper, exit_)
+            if lower > upper:
+                return False
+    return True
 
 
 def line_of_sight(a: tuple[float, float], b: tuple[float, float]) -> bool:
@@ -111,6 +123,7 @@ class Guard:
     last_seen: tuple[int, int] | None = None
     latest_rule: str = "Патрулирует"
     path: list[tuple[float, float]] = field(default_factory=list)
+    alarm_handled: bool = False
     path_goal: tuple[float, float] | None = None
 
     @property
@@ -140,6 +153,8 @@ class World:
     fired_rules: list[str] = field(default_factory=list)
     last_facts: set[Fact] = field(default_factory=set)
     last_engine_log: list[str] = field(default_factory=list)
+    alarm_target: tuple[int, int] | None = None
+    trace: list[str] = field(default_factory=list)
     started_at: float = field(default_factory=time.monotonic)
 
     def set_noise(self, position: tuple[float, float], duration: float = 2.0) -> None:
@@ -185,10 +200,12 @@ class World:
         if self._visible(guard):
             facts.add(("sees", guard.name, "player"))
             guard.last_seen = (int(self.player[0]), int(self.player[1]))
-        if not self.lights_on:
+        if not self.lights_on and not self._visible(guard):
             facts.add(("hidden", "player"))
         if self.noise and self.elapsed <= self.noise_until and distance(guard.pos, self.noise) <= 330 and line_of_sight(guard.pos, self.noise):
             facts.add(("hears", guard.name, "noise"))
+        if guard.state == "investigate" and self.elapsed - guard.state_since >= 8:
+            facts.add(("investigate_timeout", guard.name))
         if guard.state == "search" and self.elapsed - guard.state_since >= 6:
             facts.add(("search_timeout", guard.name))
         if guard.goal and distance(guard.pos, guard.goal) <= 14:
@@ -242,7 +259,9 @@ class World:
         engine = build(tuple(self.guards))
         for guard in self.guards.values():
             engine.facts.discard(("state", guard.name, "patrol"))
-            engine.assert_fact("state", guard.name, guard.state)
+            engine.facts.update(self.facts_for_guard(guard))
+            if guard.alarm_handled:
+                engine.assert_fact("alarm_handled", guard.name)
             engine.facts.update(self._sensed_facts(guard))
             if guard.goal:
                 engine.assert_fact("goal", guard.name, int(guard.goal[0]), int(guard.goal[1]))
@@ -254,7 +273,7 @@ class World:
             engine.assert_fact("door_opened")
             engine.assert_fact("door_at", 400, 300)
             for guard in self.guards.values():
-                if distance(guard.pos, (440, 300)) <= 330:
+                if distance(guard.pos, (400, 300)) <= 330:
                     engine.assert_fact("near_door", guard.name)
         if self.light_changed and not self.lights_on:
             engine.assert_fact("light_switched_off")
@@ -263,15 +282,25 @@ class World:
                 if distance(guard.pos, (460, 180)) <= 330:
                     engine.assert_fact("near_switch", guard.name)
         if any(("sees", guard.name, "player") in engine.facts for guard in self.guards.values()):
-            engine.assert_fact("alarm_at", int(self.player[0]), int(self.player[1]))
+            self.alarm_target = (int(self.player[0]), int(self.player[1]))
+        if self.alarm_target:
+            engine.assert_fact("alarm_at", *self.alarm_target)
+        initial_facts = sorted(engine.facts, key=repr)
         fired = engine.run()
+        if engine.log or not self.trace:
+            self.trace.append(f"t={self.elapsed:.2f} facts: {initial_facts}")
+            self.trace.extend(engine.log)
+            self.trace.append(f"result: {sorted(engine.facts, key=repr)}")
         old_alarm = self.alarm
         for guard in self.guards.values():
+            guard.alarm_handled = ("alarm_handled", guard.name) in engine.facts
             state_fact = next(f for f in engine.facts if f[:2] == ("state", guard.name))
             new_state = str(state_fact[2])
             if new_state != guard.state:
                 guard.state = new_state
                 guard.state_since = self.elapsed
+                guard.goal = None
+                guard.path.clear()
                 state_delta = f"+('state', '{guard.name}', '{new_state}')"
                 guard.latest_rule = next(
                     (line.split(" [P", 1)[0] for line in reversed(engine.log) if state_delta in line),
@@ -285,6 +314,10 @@ class World:
             elif guard.state in ("patrol", "chase"):
                 guard.goal = None
         self.alarm = ("alarm",) in engine.facts
+        if not self.alarm:
+            for guard in self.guards.values():
+                guard.alarm_handled = False
+            self.alarm_target = None
         if old_alarm != self.alarm:
             self.events.insert(0, "ОБЩАЯ ТРЕВОГА поднята" if self.alarm else "Тревога сброшена")
             self.events[:] = self.events[:8]
@@ -301,13 +334,13 @@ class World:
 
     def facts_known_by(self, guard: Guard) -> list[str]:
         facts = [guard.state.upper()]
-        if self._visible(guard):
+        if ("sees", guard.name, "player") in self.last_facts:
             facts.append("sees player")
         if not self.lights_on:
             facts.append("dark")
         if self.alarm:
             facts.append("alarm")
-        if self.noise and distance(guard.pos, self.noise) < 330:
+        if ("hears", guard.name, "noise") in self.last_facts:
             facts.append("hears noise")
         if guard.last_seen:
             facts.append(f"last={guard.last_seen[0]},{guard.last_seen[1]}")

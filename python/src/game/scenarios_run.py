@@ -22,6 +22,7 @@ def run_scenario(path: Path, save: bool = True) -> tuple[bool, str]:
         if fact[:1] == ("state",):
             engine.facts = {existing for existing in engine.facts if existing[:2] != fact[:2]}
         engine.facts.add(fact)
+    initial_facts = sorted(engine.facts, key=repr)
     fired = engine.run()
     actual = {guard: next((str(f[2]) for f in engine.facts if f[:2] == ("state", guard)), "unknown") for guard in ("g1", "g2")}
     expect = data.get("expect", {})
@@ -29,7 +30,7 @@ def run_scenario(path: Path, save: bool = True) -> tuple[bool, str]:
     passed = passed and set(data.get("required_rules", [])).issubset(fired)
     passed = passed and all(tuple(fact) not in engine.facts for fact in data.get("expect_absent", []))
     lines = [f"СЦЕНАРИЙ: {data['name']}", "Исходные факты:"]
-    lines.extend(f"  {fact}" for fact in sorted(source, key=repr))
+    lines.extend(f"  {fact}" for fact in initial_facts)
     lines.append("Цепочка вывода:")
     lines.extend(f"  {entry}" for entry in engine.log)
     if not engine.log:

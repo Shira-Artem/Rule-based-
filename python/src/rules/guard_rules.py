@@ -19,6 +19,8 @@ def set_state(facts: set[Fact], guard: str, state: str) -> None:
 
 
 def set_goal(facts: set[Fact], guard: str, x: int, y: int) -> None:
+    if ("goal", guard, x, y) not in facts:
+        facts.discard(("at_goal", guard))
     facts.difference_update({item for item in facts if item[:2] == ("goal", guard)})
     facts.add(("goal", guard, x, y))
 
@@ -41,7 +43,9 @@ def build(guards: tuple[str, ...] = ("g1", "g2")) -> Engine:
         e.add(
             Rule(
                 f"hear_noise_{guard}",
-                lambda f, g=guard: has(f, "hears", g, "noise") and state_is(f, g, "patrol"),
+                lambda f, g=guard: (
+                    has(f, "hears", g, "noise") and state_is(f, g, "patrol") and not has(f, "at_goal", g) and not has(f, "investigate_timeout", g)
+                ),
                 lambda f, g=guard: (set_state(f, g, "investigate"), set_goal(f, g, *noise_position(f))),
                 70,
                 f"{guard} слышит шум и направляется к источнику",
@@ -59,7 +63,7 @@ def build(guards: tuple[str, ...] = ("g1", "g2")) -> Engine:
         e.add(
             Rule(
                 f"dark_cover_{guard}",
-                lambda f, g=guard: has(f, "hidden", "player") and state_is(f, g, "chase"),
+                lambda f, g=guard: has(f, "hidden", "player") and state_is(f, g, "chase") and not has(f, "sees", g, "player"),
                 lambda f, g=guard: (set_state(f, g, "search"), copy_last_seen_to_goal(f, g)),
                 98,
                 f"темнота скрывает игрока; {guard} переходит к поиску",
@@ -68,8 +72,14 @@ def build(guards: tuple[str, ...] = ("g1", "g2")) -> Engine:
         e.add(
             Rule(
                 f"alarm_join_{guard}",
-                lambda f, g=guard: has(f, "alarm") and state_is(f, g, "patrol") and not has(f, "sees", g, "player") and not has(f, "search_timeout", g),
-                lambda f, g=guard: (set_state(f, g, "search"), copy_alarm_target(f, g)),
+                lambda f, g=guard: (
+                    has(f, "alarm")
+                    and state_is(f, g, "patrol")
+                    and not has(f, "sees", g, "player")
+                    and not has(f, "search_timeout", g)
+                    and not has(f, "alarm_handled", g)
+                ),
+                lambda f, g=guard: (set_state(f, g, "search"), copy_alarm_target(f, g), f.add(("alarm_handled", g))),
                 75,
                 f"{guard} получает общую тревогу и проверяет место обнаружения",
             )
@@ -117,7 +127,7 @@ def build(guards: tuple[str, ...] = ("g1", "g2")) -> Engine:
         e.add(
             Rule(
                 f"investigate_arrived_{guard}",
-                lambda f, g=guard: state_is(f, g, "investigate") and has(f, "at_goal", g),
+                lambda f, g=guard: state_is(f, g, "investigate") and (has(f, "at_goal", g) or has(f, "investigate_timeout", g)),
                 lambda f, g=guard: (set_state(f, g, "patrol"), clear_goal(f, g)),
                 25,
                 f"{guard} проверил источник и возвращается к маршруту",
@@ -136,7 +146,7 @@ def build(guards: tuple[str, ...] = ("g1", "g2")) -> Engine:
             Rule(
                 f"raise_alarm_{guard}",
                 lambda f, g=guard: state_is(f, g, "chase") and not has(f, "alarm"),
-                lambda f: f.add(("alarm",)),
+                lambda f, g=guard: (f.add(("alarm",)), f.add(("alarm_handled", g))),
                 95,
                 f"{guard} поднимает общую тревогу для напарника",
             )
@@ -155,7 +165,7 @@ def build(guards: tuple[str, ...] = ("g1", "g2")) -> Engine:
 
 
 def _position(facts: set[Fact], name: str, default: tuple[int, int]) -> tuple[int, int]:
-    item = next((fact for fact in facts if fact[:1] == (name,)), None)
+    item = next((fact for fact in sorted(facts, key=repr) if fact[:1] == (name,)), None)
     return (int(item[1]), int(item[2])) if item else default
 
 
