@@ -7,7 +7,7 @@ import math
 import pygame
 
 from .scenarios_run import RESULTS
-from .world import HEIGHT, WALLS, WIDTH, World, line_of_sight
+from .world import COVER, DOOR, HEIGHT, INTERACT_DISTANCE, ROUTES, SECTOR_NAMES, SECTORS, SWITCHES, WALLS, WIDTH, World, line_of_sight, sector_at
 
 SCREEN_W, SCREEN_H = 1460, 820
 PANEL_X = 920
@@ -52,14 +52,17 @@ def label(surface: pygame.Surface, font: pygame.font.Font, text: str, pos: tuple
 
 def load_demo(world: World, number: int) -> None:
     world.__dict__.update(World().__dict__)
+    if number == 0:
+        world.scenario_name = "00 · Свободная игра — спрячься от охраны"
+        return
     presets = {
         1: ((295, 300), (140, 300), (760, 470), 0.0, math.pi, True, "01 · Заметил игрока → тревога"),
         2: ((440, 300), (100, 100), (700, 300), 0.0, math.pi / 2, True, "02 · Шум в правом крыле"),
         3: ((450, 300), (120, 120), (780, 480), 0.0, math.pi, False, "03 · Игрок в тёмной зоне"),
         4: ((450, 90), (250, 300), (780, 480), 0.0, math.pi, True, "04 · Потеря цели → поиск → патруль"),
-        5: ((450, 90), (180, 300), (780, 480), 0.0, math.pi, True, "05 · Дверь создаёт шум"),
+        5: ((450, 340), (180, 300), (780, 480), math.pi, math.pi, True, "05 · Дверь создаёт шум"),
         7: ((450, 90), (120, 120), (780, 480), 0.0, math.pi, True, "07 · Завершение тревоги"),
-        6: ((450, 300), (120, 120), (700, 180), 0.0, math.pi, True, "06 · Выключатель освещения"),
+        6: ((450, 340), (120, 120), (700, 300), 0.0, math.pi, True, "06 · Выключатель освещения"),
     }
     player, g1, g2, h1, h2, lights, name = presets[number]
     world.player = player
@@ -94,15 +97,14 @@ def load_demo(world: World, number: int) -> None:
         world.toggle_light()
 
 
-def draw_cone(screen: pygame.Surface, guard, visible: bool) -> None:
-    radius, half_angle = (300 if visible else 65), math.radians(58)
+def draw_cone(screen: pygame.Surface, guard, world: World) -> None:
     overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
     color = STATE_COLORS[guard.state]
-    points = [(guard.x, guard.y)]
-    for i in range(25):
-        angle = guard.heading - half_angle + 2 * half_angle * i / 24
-        end = (guard.x + math.cos(angle) * radius, guard.y + math.sin(angle) * radius)
-        if not line_of_sight(guard.pos, end):
+    for zone, rect in SECTORS.items():
+        radius = 300 if world.lights_on and world.zone_lights[zone] else 65
+        points = [guard.pos]
+        for i in range(49):
+            angle = guard.heading - math.radians(58) + math.radians(116) * i / 48
             lo, hi = 0.0, float(radius)
             for _ in range(10):
                 middle = (lo + hi) / 2
@@ -111,53 +113,56 @@ def draw_cone(screen: pygame.Surface, guard, visible: bool) -> None:
                     lo = middle
                 else:
                     hi = middle
-            end = (guard.x + math.cos(angle) * lo, guard.y + math.sin(angle) * lo)
-        points.append(end)
-    pygame.draw.polygon(overlay, (*color, 24 if visible else 12), points)
-    pygame.draw.lines(overlay, (*color, 75), False, points, 1)
+            points.append((guard.x + math.cos(angle) * lo, guard.y + math.sin(angle) * lo))
+        overlay.set_clip(rect)
+        pygame.draw.polygon(overlay, (*color, 36), points)
+        pygame.draw.lines(overlay, (*color, 100), False, points, 1)
+    overlay.set_clip(None)
     screen.blit(overlay, (0, 0))
 
 
 def draw_scene(screen: pygame.Surface, world: World, font: pygame.font.Font, small: pygame.font.Font) -> None:
     screen.fill(BG)
     pygame.draw.rect(screen, FLOOR, (0, 0, WIDTH, HEIGHT), border_radius=14)
-    # Light pools make the visibility model immediately legible.
-    glow = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-    if world.lights_on:
-        for center in ((160, 150), (450, 300), (740, 160), (730, 460)):
-            pygame.draw.circle(glow, (242, 197, 119, 15), center, 142)
-    else:
-        pygame.draw.rect(glow, (2, 5, 12, 132), (0, 0, WIDTH, HEIGHT))
-        pygame.draw.circle(glow, (242, 197, 119, 25), (450, 300), 115)
-    screen.blit(glow, (0, 0))
+    # Visible sector boundaries reflect the actual target illumination model.
+    for zone, rect in SECTORS.items():
+        on = world.lights_on and world.zone_lights[zone]
+        pygame.draw.rect(screen, (37, 46, 54) if on else (12, 22, 38), rect)
+        label(screen, small, SECTOR_NAMES[zone].upper() + (" · СВЕТ" if on else " · ТЕНЬ"), (rect[0] + 14, 77), MUTED)
     for guard in world.guards.values():
-        draw_cone(screen, guard, world.lights_on)
+        draw_cone(screen, guard, world)
     # Room grid and zone labels
     for x in range(38, WIDTH, 40):
         pygame.draw.line(screen, (33, 47, 59), (x, 22), (x, HEIGHT - 22), 1)
     for y in range(38, HEIGHT, 40):
         pygame.draw.line(screen, (33, 47, 59), (22, y), (WIDTH - 22, y), 1)
     label(screen, small, "ЗАПАДНОЕ КРЫЛО", (45, 35), (91, 117, 132))
-    label(screen, small, "ЦЕНТРАЛЬНЫЙ КОРИДОР", (350, 240), (91, 117, 132))
+    label(screen, small, "ЦЕНТРАЛЬНЫЙ ЗАЛ", (340, 35), (91, 117, 132))
     label(screen, small, "ВОСТОЧНОЕ КРЫЛО", (650, 35), (91, 117, 132))
     for x, y, w, h in WALLS:
         pygame.draw.rect(screen, WALL, (x, y, w, h), border_radius=4)
         pygame.draw.rect(screen, (91, 110, 124), (x, y, w, h), 1, border_radius=4)
-    # Door / interactive switch
+    for left, top, width, height in COVER:
+        pygame.draw.rect(screen, (90, 77, 62), (left, top, width, height), border_radius=5)
+        pygame.draw.rect(screen, (151, 129, 98), (left, top, width, height), 2, border_radius=5)
+        pygame.draw.line(screen, (120, 103, 80), (left + width // 2, top + 5), (left + width // 2, top + height - 5), 2)
+        label(screen, small, "укрытие", (left, top + height + 5), (181, 165, 139))
     door_color = ACCENT if world.door_is_open else (218, 166, 92)
-    pygame.draw.rect(screen, door_color, (390, 278, 20, 44), border_radius=4)
-    pygame.draw.circle(screen, (248, 201, 109), (460, 180), 9)
-    pygame.draw.circle(screen, (248, 201, 109), (460, 180), 16, 1)
-    label(screen, small, "E · дверь", (410, 282), MUTED)
-    label(screen, small, "L · свет", (478, 170), MUTED)
-    # Patrol paths and positions
-    for _name, route in (
-        ("g1", ((105, 110), (205, 110), (205, 480), (105, 480))),
-        ("g2", ((680, 110), (800, 110), (800, 480), (680, 480))),
-    ):
-        pygame.draw.lines(screen, (72, 100, 111), True, route, 2)
+    pygame.draw.rect(screen, door_color, (int(DOOR[0]) - 8, int(DOOR[1]) - 20, 16, 40), border_radius=4)
+    label(screen, small, "E · дверь", (450, 290), MUTED)
+    for zone, position in SWITCHES.items():
+        near = world.nearby_switch() == zone
+        on = world.lights_on and world.zone_lights[zone]
+        color = (255, 213, 122) if on else (123, 158, 211)
+        pygame.draw.circle(screen, color, position, 10)
+        pygame.draw.circle(screen, ACCENT if near else color, position, 20, 2)
+        if near:
+            pygame.draw.circle(screen, (*ACCENT,), position, INTERACT_DISTANCE, 1)
+        label(screen, small, "L · " + ("выключить" if on else "включить"), (position[0] - 48, position[1] + 25), ACCENT if near else MUTED)
+    for route in ROUTES.values():
+        # Waypoints only: the NPC navigates around the shelves between them.
         for point in route:
-            pygame.draw.circle(screen, (112, 139, 144), point, 3)
+            pygame.draw.circle(screen, (93, 128, 132), point, 3)
     # Noise wave and player
     if world.noise:
         phase = int(world.elapsed * 5) % 3
@@ -248,15 +253,27 @@ def save_session(world: World) -> None:
 
 
 def draw_footer(screen: pygame.Surface, world: World, font: pygame.font.Font, small: pygame.font.Font) -> None:
-    label(screen, font, "УПРАВЛЕНИЕ", (30, 629), ACCENT)
-    label(screen, small, "WASD · движение   SPACE · шум   E · дверь   L · свет", (30, 668), WHITE)
-    label(screen, small, "1–7 · сценарии   ENTER · начать   P · пауза   R · заново   ESC · выход", (30, 701), MUTED)
-    label(screen, small, "Зелёный: патруль  ·  Жёлтый: проверка  ·  Красный: погоня  ·  Синий: поиск", (30, 749), MUTED)
+    zone = sector_at(world.player)
+    exposed = any(("sees", g, "player") in world.last_facts for g in world.guards)
+    status = (
+        "ТЕБЯ ВИДЯТ — разорви обзор за шкафом"
+        if exposed
+        else "В ТЕНИ — заметят только с 65 px"
+        if not world.is_lit(world.player)
+        else "НА СВЕТУ — обзор охраны до 300 px"
+    )
+    label(screen, font, status, (30, 620), STATE_COLORS["chase"] if exposed else ACCENT)
+    near = world.nearby_switch()
+    hint = "L · переключить свет: " + SECTOR_NAMES[near] if near else "К выключателям нужно подойти. Жёлтые / синие кружки — свет."
+    label(screen, small, hint, (30, 659), WHITE)
+    label(screen, small, "WASD · идти   SHIFT · бежать (шумно)   SPACE · шум   E · дверь рядом", (30, 692), MUTED)
+    label(screen, small, "0 · свободная игра   1–7 · примеры   P · пауза   R · заново   ESC · выход", (30, 725), MUTED)
+    label(screen, small, "Спрячься за шкафом → смени проход → пережди 6 секунд поиска.", (30, 758), WHITE)
     label(
         screen,
         small,
-        "Свет: " + ("ВКЛ · дальность 300" if world.lights_on else "ВЫКЛ · дальность 65") + "   |   Время: " + f"{world.elapsed:.1f} с",
-        (30, 785),
+        f"Сектор: {SECTOR_NAMES[zone]}   |   Свет: {'включён' if world.is_lit(world.player) else 'выключен'}   |   Время: {world.elapsed:.1f} с",
+        (30, 792),
         ACCENT,
     )
 
@@ -270,9 +287,8 @@ def main() -> None:
     small = pygame.font.SysFont("segoeui", 17)
     world = World()
     paused = True
-    demo = 1
+    demo = 0
     load_demo(world, demo)
-    player_speed = 180
     while True:
         dt = min(clock.tick(60) / 1000, 0.05)
         for event in pygame.event.get():
@@ -295,7 +311,7 @@ def main() -> None:
                 elif event.key == pygame.K_F5:
                     save_session(world)
                     world.events.insert(0, "Журнал сохранён: results/last_session.log")
-                elif pygame.K_1 <= event.key <= pygame.K_7:
+                elif pygame.K_0 <= event.key <= pygame.K_7:
                     demo = event.key - pygame.K_0
                     load_demo(world, demo)
                     paused = True
@@ -309,13 +325,7 @@ def main() -> None:
         dx = int(keys[pygame.K_d]) - int(keys[pygame.K_a])
         dy = int(keys[pygame.K_s]) - int(keys[pygame.K_w])
         if (dx or dy) and not paused:
-            length = math.hypot(dx, dy)
-            candidate = (
-                world.player[0] + dx / length * player_speed * dt,
-                world.player[1] + dy / length * player_speed * dt,
-            )
-            if not any(x <= candidate[0] <= x + w and y <= candidate[1] <= y + h for x, y, w, h in WALLS):
-                world.player = candidate
+            world.move_player(dx, dy, dt, sprint=keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT])
         if not paused:
             world.update(dt)
         draw_scene(screen, world, font, small)
@@ -328,8 +338,8 @@ def main() -> None:
             pygame.draw.rect(screen, (17, 28, 40), (151, 225, 600, 165), border_radius=20)
             pygame.draw.rect(screen, (61, 89, 100), (151, 225, 600, 165), 1, border_radius=20)
             label(screen, font, "ЛАБОРАТОРНАЯ №3 · ЛОГИЧЕСКИЙ ИИ", (175, 252), WHITE)
-            label(screen, small, "Нажмите ENTER, чтобы начать. Сценарии: 1–7. Пауза: P.", (175, 294), MUTED)
-            label(screen, small, "Смотрите на панель справа: правило объясняет каждый переход.", (175, 331), ACCENT)
+            label(screen, small, "ENTER · начать. L рядом с кругом — выключить свет.", (175, 294), MUTED)
+            label(screen, small, "Шкафы прерывают обзор. Обходите их и меняйте проход.", (175, 331), ACCENT)
         pygame.display.flip()
 
 

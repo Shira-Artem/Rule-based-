@@ -11,19 +11,36 @@ from rules.engine import Fact
 from rules.guard_rules import build
 
 WIDTH, HEIGHT = 900, 600
+# Three sectors with north, middle and south escape routes.
+COVER = [(80, 190, 90, 45), (100, 360, 80, 40), (380, 140, 110, 50), (390, 410, 110, 50), (690, 210, 90, 45), (700, 360, 80, 40)]
 WALLS = [
     (0, 0, WIDTH, 22),
     (0, HEIGHT - 22, WIDTH, 22),
     (0, 0, 22, HEIGHT),
     (WIDTH - 22, 0, 22, HEIGHT),
-    (260, 22, 20, 190),
-    (260, 330, 20, 248),
-    (560, 22, 20, 210),
-    (560, 360, 20, 218),
-    (280, 210, 280, 20),
-    (280, 370, 280, 20),
-    (390, 230, 20, 80),
+    (260, 100, 20, 110),
+    (260, 390, 20, 110),
+    (560, 100, 20, 110),
+    (560, 390, 20, 110),
+    *COVER,
 ]
+SECTORS = {"west": (22, 22, 258, 556), "center": (280, 22, 280, 556), "east": (560, 22, 318, 556)}
+SECTOR_NAMES = {"west": "запад", "center": "центр", "east": "восток"}
+SWITCHES = {"west": (220, 280), "center": (450, 340), "east": (640, 280)}
+DOOR = (430, 300)
+INTERACT_DISTANCE = 52
+PLAYER_SPEED, SPRINT_SPEED = 180, 230
+
+
+def sector_at(position: tuple[float, float]) -> str:
+    return "west" if position[0] < 280 else "center" if position[0] < 560 else "east"
+
+
+def walkable(position: tuple[float, float], radius: float = 12) -> bool:
+    x, y = position
+    return not any(left - radius <= x <= left + width + radius and top - radius <= y <= top + height + radius for left, top, width, height in WALLS)
+
+
 ROUTES = {
     "g1": [(105, 110), (205, 110), (205, 480), (105, 480)],
     "g2": [(680, 110), (800, 110), (800, 480), (680, 480)],
@@ -69,7 +86,7 @@ def grid_path(start: tuple[float, float], end: tuple[float, float]) -> list[tupl
 
     def clear(node: tuple[int, int]) -> bool:
         x, y = center(node)
-        return not any(left <= x <= left + width and top <= y <= top + height for left, top, width, height in WALLS)
+        return walkable((x, y), 8)
 
     source, target = cell(start), cell(end)
     if not clear(source):
@@ -140,7 +157,10 @@ class World:
             "g2": Guard("g2", 790, 480, heading=math.pi),
         }
     )
-    lights_on: bool = True
+    lights_on: bool = True  # Master power for deterministic dark scenarios.
+    zone_lights: dict[str, bool] = field(default_factory=lambda: dict.fromkeys(SECTORS, True))
+    changed_switch: tuple[int, int] = SWITCHES["center"]
+    sprint_noise_at: float = 0.0
     door_opened: bool = False
     door_is_open: bool = False
     light_changed: bool = False
@@ -163,17 +183,53 @@ class World:
         self.events.insert(0, f"Шум в точке ({int(position[0])}, {int(position[1])})")
         self.events[:] = self.events[:8]
 
-    def toggle_light(self) -> None:
-        self.lights_on = not self.lights_on
-        self.light_changed = True
-        self.events.insert(0, "Освещение включено" if self.lights_on else "Освещение выключено")
-        self.events[:] = self.events[:8]
+    def is_lit(self, position: tuple[float, float]) -> bool:
+        return self.lights_on and self.zone_lights[sector_at(position)]
 
-    def open_door(self) -> None:
+    def nearby_switch(self) -> str | None:
+        return next(
+            (zone for zone, position in SWITCHES.items() if distance(self.player, position) <= INTERACT_DISTANCE and line_of_sight(self.player, position)), None
+        )
+
+    def toggle_light(self) -> bool:
+        zone = self.nearby_switch()
+        if zone is None:
+            self.events.insert(0, "Подойди к выключателю: L работает только рядом.")
+            self.events[:] = self.events[:8]
+            return False
+        self.zone_lights[zone] = not self.zone_lights[zone]
+        self.changed_switch = SWITCHES[zone]
+        self.light_changed = not self.zone_lights[zone]
+        status = "включён" if self.zone_lights[zone] else "выключен"
+        self.events.insert(0, f"Свет: {SECTOR_NAMES[zone]} — {status}")
+        self.events[:] = self.events[:8]
+        return True
+
+    def open_door(self) -> bool:
+        if distance(self.player, DOOR) > INTERACT_DISTANCE:
+            self.events.insert(0, "Подойди к двери, затем нажми E.")
+            self.events[:] = self.events[:8]
+            return False
         self.door_opened = True
         self.door_is_open = True
         self.events.insert(0, "Дверь открыта — слышен щелчок")
         self.events[:] = self.events[:8]
+        return True
+
+    def move_player(self, dx: float, dy: float, dt: float, sprint: bool = False) -> None:
+        length = math.hypot(dx, dy)
+        if not length:
+            return
+        step = (SPRINT_SPEED if sprint else PLAYER_SPEED) * min(max(dt, 0), 0.05)
+        # Axis sliding keeps the player's full body out of walls and shelves.
+        for axis, delta in ((0, dx / length * step), (1, dy / length * step)):
+            candidate = list(self.player)
+            candidate[axis] += delta
+            if walkable(tuple(candidate)):
+                self.player = tuple(candidate)
+        if sprint and self.elapsed >= self.sprint_noise_at:
+            self.set_noise(self.player, duration=0.8)
+            self.sprint_noise_at = self.elapsed + 0.7
 
     def facts_for_guard(self, guard: Guard) -> set[Fact]:
         facts: set[Fact] = {("state", guard.name, guard.state), ("at", guard.name, int(guard.x), int(guard.y))}
@@ -186,9 +242,7 @@ class World:
     def _visible(self, guard: Guard) -> bool:
         dx, dy = self.player[0] - guard.x, self.player[1] - guard.y
         dist = math.hypot(dx, dy)
-        if dist > (300 if self.lights_on else 100) or not line_of_sight(guard.pos, self.player):
-            return False
-        if not self.lights_on and dist > 65:
+        if dist > (300 if self.is_lit(self.player) else 65) or not line_of_sight(guard.pos, self.player):
             return False
         if dist < 1:
             return True
@@ -200,7 +254,7 @@ class World:
         if self._visible(guard):
             facts.add(("sees", guard.name, "player"))
             guard.last_seen = (int(self.player[0]), int(self.player[1]))
-        if not self.lights_on and not self._visible(guard):
+        if not self.is_lit(self.player) and not self._visible(guard):
             facts.add(("hidden", "player"))
         if self.noise and self.elapsed <= self.noise_until and distance(guard.pos, self.noise) <= 330 and line_of_sight(guard.pos, self.noise):
             facts.add(("hears", guard.name, "noise"))
@@ -229,7 +283,7 @@ class World:
             guard.goal = guard.last_seen
         if guard.goal is None:
             return
-        if line_of_sight(guard.pos, guard.goal):
+        if not any(segment_hits_rect(guard.pos, guard.goal, (x - 8, y - 8, w + 16, h + 16)) for x, y, w, h in WALLS):
             waypoint = guard.goal
             guard.path.clear()
             guard.path_goal = None
@@ -249,7 +303,7 @@ class World:
         speed = {"patrol": 66, "investigate": 95, "search": 88, "chase": 125}.get(guard.state, 66)
         step = min(dist, speed * dt)
         nx, ny = guard.x + dx / dist * step, guard.y + dy / dist * step
-        if not any(x <= nx <= x + w and y <= ny <= y + h for x, y, w, h in WALLS):
+        if walkable((nx, ny), 8):
             guard.x, guard.y = nx, ny
 
     def update(self, dt: float, keys: set[str] | None = None) -> None:
@@ -271,15 +325,15 @@ class World:
             engine.assert_fact("noise_at", int(self.noise[0]), int(self.noise[1]))
         if self.door_opened:
             engine.assert_fact("door_opened")
-            engine.assert_fact("door_at", 400, 300)
+            engine.assert_fact("door_at", *DOOR)
             for guard in self.guards.values():
-                if distance(guard.pos, (400, 300)) <= 330:
+                if distance(guard.pos, DOOR) <= 330:
                     engine.assert_fact("near_door", guard.name)
-        if self.light_changed and not self.lights_on:
+        if self.light_changed:
             engine.assert_fact("light_switched_off")
-            engine.assert_fact("switch_at", 460, 180)
+            engine.assert_fact("switch_at", *self.changed_switch)
             for guard in self.guards.values():
-                if distance(guard.pos, (460, 180)) <= 330:
+                if distance(guard.pos, self.changed_switch) <= 330:
                     engine.assert_fact("near_switch", guard.name)
         if any(("sees", guard.name, "player") in engine.facts for guard in self.guards.values()):
             self.alarm_target = (int(self.player[0]), int(self.player[1]))
@@ -336,7 +390,7 @@ class World:
         facts = [guard.state.upper()]
         if ("sees", guard.name, "player") in self.last_facts:
             facts.append("sees player")
-        if not self.lights_on:
+        if not self.is_lit(self.player):
             facts.append("dark")
         if self.alarm:
             facts.append("alarm")
