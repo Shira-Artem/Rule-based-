@@ -1,6 +1,6 @@
 [project]
 name = "lab03-stealth-rules"
-version = "1.1.0"
+version = "1.2.0"
 description = "Объяснимая логическая модель стелс-охранников"
 requires-python = ">=3.10"
 dependencies = ["pygame>=2.5"]

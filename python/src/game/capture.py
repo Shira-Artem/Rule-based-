@@ -1,4 +1,4 @@
-"""Capture all seven real pygame frames; --headless is suitable for CI."""
+"""Capture free play and seven real pygame frames; --headless is suitable for CI."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def main() -> None:
     small = pygame.font.SysFont("segoeui", 17)
     output = ROOT / "docs" / "img"
     output.mkdir(parents=True, exist_ok=True)
-    for number in range(1, 8):
+    for number in range(0, 8):
         world = World()
         load_demo(world, number)
         world.update(1 / 60)
@@ -35,7 +35,7 @@ def main() -> None:
         pygame.event.pump()
         pygame.image.save(screen, str(output / f"scenario-{number:02}.png"))
     pygame.quit()
-    print("Rendered seven scenarios successfully.")
+    print("Rendered free play and seven scenarios successfully.")
 
 
 if __name__ == "__main__":
