@@ -227,6 +227,8 @@ def draw_panel(screen: pygame.Surface, world: World, font: pygame.font.Font, sma
         label(screen, font, guard.name.upper(), (x + 16, y + 12), color)
         label(screen, small, STATE_NAMES[guard.state], (x + 78, y + 15), color)
         reason = REASONS.get(template_name(guard.latest_rule), "Следую по точкам патрульного маршрута.")
+        if guard.state == "search" and guard.goal and math.dist(guard.pos, guard.goal) < 2:
+            reason = "Осматриваю точку: жду завершения поиска."
         label(screen, small, reason, (x + 16, y + 48), WHITE)
         label(screen, small, "Правило: " + guard.latest_rule, (x + 16, y + 75), MUTED)
         label(screen, small, "Факты: " + ", ".join(world.facts_known_by(guard)), (x + 16, y + 103), MUTED)

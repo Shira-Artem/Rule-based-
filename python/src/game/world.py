@@ -74,47 +74,35 @@ def line_of_sight(a: tuple[float, float], b: tuple[float, float]) -> bool:
     return not any(segment_hits_rect(a, b, wall) for wall in WALLS)
 
 
-def grid_path(start: tuple[float, float], end: tuple[float, float]) -> list[tuple[float, float]]:
-    """Find a short orthogonal path around walls on a 20 px navigation grid."""
-    step, origin, max_x, max_y = 20, 30, 42, 27
+def navigation_clear(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    """Sweep the guard's entire body along a segment, including both endpoints."""
+    return not any(segment_hits_rect(a, b, (x - 8, y - 8, w + 16, h + 16)) for x, y, w, h in WALLS)
 
-    def cell(point: tuple[float, float]) -> tuple[int, int]:
-        return (min(max(round((point[0] - origin) / step), 0), max_x), min(max(round((point[1] - origin) / step), 0), max_y))
+
+def grid_path(start: tuple[float, float], end: tuple[float, float]) -> list[tuple[float, float]]:
+    """Connect actual positions to reachable grid nodes, then search safe edges."""
+    if not walkable(start, 8) or not walkable(end, 8):
+        return []
+    step, origin, max_x, max_y = 20, 30, 42, 27
 
     def center(node: tuple[int, int]) -> tuple[float, float]:
         return origin + node[0] * step, origin + node[1] * step
 
-    def clear(node: tuple[int, int]) -> bool:
-        x, y = center(node)
-        return walkable((x, y), 8)
+    clear_nodes = {(x, y) for x in range(max_x + 1) for y in range(max_y + 1) if walkable(center((x, y)), 8)}
 
-    source, target = cell(start), cell(end)
-    if not clear(source):
-        source = next(
-            (
-                node
-                for radius in range(1, 4)
-                for node in ((source[0] + radius, source[1]), (source[0] - radius, source[1]), (source[0], source[1] + radius), (source[0], source[1] - radius))
-                if 0 <= node[0] <= max_x and 0 <= node[1] <= max_y and clear(node)
-            ),
-            source,
-        )
-    if not clear(target):
-        target = next(
-            (
-                node
-                for radius in range(1, 4)
-                for node in ((target[0] + radius, target[1]), (target[0] - radius, target[1]), (target[0], target[1] + radius), (target[0], target[1] - radius))
-                if 0 <= node[0] <= max_x and 0 <= node[1] <= max_y and clear(node)
-            ),
-            target,
-        )
+    def connector(position: tuple[float, float]) -> tuple[int, int] | None:
+        # A nearest cell may be across a corner. Check the complete connecting segment.
+        return next((node for node in sorted(clear_nodes, key=lambda n: (distance(position, center(n)), n)) if navigation_clear(position, center(node))), None)
+
+    source, target = connector(start), connector(end)
+    if source is None or target is None:
+        return []
     queue = deque([source])
     previous = {source: None}
     while queue and target not in previous:
         current = queue.popleft()
         for neighbor in ((current[0] + 1, current[1]), (current[0] - 1, current[1]), (current[0], current[1] + 1), (current[0], current[1] - 1)):
-            if 0 <= neighbor[0] <= max_x and 0 <= neighbor[1] <= max_y and neighbor not in previous and clear(neighbor):
+            if neighbor in clear_nodes and neighbor not in previous and navigation_clear(center(current), center(neighbor)):
                 previous[neighbor] = current
                 queue.append(neighbor)
     if target not in previous:
@@ -124,7 +112,11 @@ def grid_path(start: tuple[float, float], end: tuple[float, float]) -> list[tupl
     while cursor is not None:
         nodes.append(center(cursor))
         cursor = previous[cursor]
-    return list(reversed(nodes))[1:]
+    path = list(reversed(nodes))
+    # Keep the first cell: skipping it can cut through a corner before joining the grid.
+    if path[-1] != end:
+        path.append(end)
+    return path
 
 
 @dataclass
@@ -283,7 +275,7 @@ class World:
             guard.goal = guard.last_seen
         if guard.goal is None:
             return
-        if not any(segment_hits_rect(guard.pos, guard.goal, (x - 8, y - 8, w + 16, h + 16)) for x, y, w, h in WALLS):
+        if navigation_clear(guard.pos, guard.goal):
             waypoint = guard.goal
             guard.path.clear()
             guard.path_goal = None
@@ -292,19 +284,24 @@ class World:
                 guard.path = grid_path(guard.pos, guard.goal)
                 guard.path_goal = guard.goal
             waypoint = guard.path[0] if guard.path else guard.goal
-            if guard.path and distance(guard.pos, waypoint) < 8:
+            if guard.path and distance(guard.pos, waypoint) < 1e-6:
                 guard.path.pop(0)
                 waypoint = guard.path[0] if guard.path else guard.goal
         dx, dy = waypoint[0] - guard.x, waypoint[1] - guard.y
         dist = math.hypot(dx, dy)
-        if dist < 2:
+        if dist < 1e-6:
+            if guard.state == "search":
+                guard.heading = (guard.heading + dt * 1.2) % math.tau
             return
         guard.heading = math.atan2(dy, dx)
         speed = {"patrol": 66, "investigate": 95, "search": 88, "chase": 125}.get(guard.state, 66)
         step = min(dist, speed * dt)
         nx, ny = guard.x + dx / dist * step, guard.y + dy / dist * step
-        if walkable((nx, ny), 8):
+        if navigation_clear(guard.pos, (nx, ny)):
             guard.x, guard.y = nx, ny
+        else:
+            guard.path.clear()
+            guard.path_goal = None
 
     def update(self, dt: float, keys: set[str] | None = None) -> None:
         dt = min(max(dt, 0), 0.05)
